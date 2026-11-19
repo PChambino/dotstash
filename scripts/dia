@@ -6,6 +6,7 @@ const usage = `usage: dia [-p <profile>] list
        dia [-p <profile>] open <url>
        dia [-p <profile>] go <match> <url>
        dia [-p <profile>] eval <match> <js>
+       dia [-p <profile>] click <match> <js returning an element>
 
 <match> is a tab id prefix, or text in its url or title
 list prints profile, id, flags (P pinned, * focused), title, url`
@@ -30,7 +31,7 @@ function main(argv) {
     argv = argv.slice(2)
   }
   const [cmd, ...args] = argv
-  const need = { list: 0, activate: 1, open: 1, go: 2, eval: 2 }[cmd]
+  const need = { list: 0, activate: 1, open: 1, go: 2, eval: 2, click: 2 }[cmd]
   if (need === undefined || args.length < need) throw new Error(usage)
 
   const dia = Application('Dia')
@@ -82,10 +83,10 @@ function main(argv) {
     return t.id.slice(0, 8)
   }
   // AppleScript's `execute` needs a Dia launch flag; CDP's toggle survives restarts.
-  if (cmd === 'eval') {
+  if (cmd === 'eval' || cmd === 'click') {
     const app = Application.currentApplication()
     app.includeStandardAdditions = true
     const q = s => `'${s.replace(/'/g, `'\\''`)}'`
-    return app.doShellScript(`PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH dia-cdp eval ${q(find(args[0]).url)} ${q(args.slice(1).join(' '))}`).replace(/\r/g, '\n')
+    return app.doShellScript(`PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH dia-cdp ${cmd} ${q(find(args[0]).url)} ${q(args.slice(1).join(' '))}`).replace(/\r/g, '\n')
   }
 }

@@ -8,8 +8,11 @@ import os from 'node:os'
 
 const usage = `usage: dia-cdp list
        dia-cdp activate <match>
-       dia-cdp open <url>
+       dia-cdp open [--window] <url>
+       dia-cdp go <match> <url>
        dia-cdp eval <match> <js>
+       dia-cdp click <match> <js returning an element>
+       dia-cdp close <match>
        dia-cdp stop
 
 <match> is a tab id prefix, or text in its url or title`
@@ -60,9 +63,21 @@ async function serve() {
       await send('Target.activateTarget', { targetId: tab.targetId })
       return tab.title
     },
-    async open(url) {
-      const { targetId } = await send('Target.createTarget', { url })
+    async open(...args) {
+      const newWindow = args[0] === '--window'
+      const url = newWindow ? args[1] : args[0]
+      const { targetId } = await send('Target.createTarget', { url, newWindow })
       return targetId.slice(0, 8)
+    },
+    async go(match, url) {
+      const tab = await find(match)
+      const { sessionId } = await send('Target.attachToTarget', { targetId: tab.targetId, flatten: true })
+      try {
+        await send('Page.navigate', { url }, sessionId)
+      } finally {
+        await send('Target.detachFromTarget', { sessionId }).catch(() => {})
+      }
+      return tab.targetId.slice(0, 8)
     },
     async eval(match, ...js) {
       const tab = await find(match)
@@ -75,6 +90,38 @@ async function serve() {
         )
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
         return typeof result.value === 'string' ? result.value : JSON.stringify(result.value, null, 2)
+      } finally {
+        await send('Target.detachFromTarget', { sessionId }).catch(() => {})
+      }
+    },
+    async close(match) {
+      const tab = await find(match)
+      await send('Target.closeTarget', { targetId: tab.targetId })
+      return tab.title
+    },
+    // Trusted click (isTrusted, counts as a user gesture) at the centre of the element an expression returns.
+    async click(match, ...js) {
+      const tab = await find(match)
+      await send('Target.activateTarget', { targetId: tab.targetId })
+      const { sessionId } = await send('Target.attachToTarget', { targetId: tab.targetId, flatten: true })
+      try {
+        const { result, exceptionDetails } = await send(
+          'Runtime.evaluate',
+          {
+            expression: `(() => { const e = (${js.join(' ')}); if (!e) throw new Error('no element');
+              e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect();
+              return [r.x + r.width / 2, r.y + r.height / 2] })()`,
+            returnByValue: true,
+          },
+          sessionId,
+        )
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+        const [x, y] = result.value
+        const mouse = type => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, sessionId)
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sessionId)
+        await mouse('mousePressed')
+        await mouse('mouseReleased')
+        return `clicked ${Math.round(x)},${Math.round(y)}`
       } finally {
         await send('Target.detachFromTarget', { sessionId }).catch(() => {})
       }
@@ -142,7 +189,7 @@ const [cmd, ...args] = process.argv.slice(2)
 if (cmd === 'serve') {
   await serve()
 } else {
-  const need = { list: 0, activate: 1, open: 1, eval: 2, stop: 0 }[cmd]
+  const need = { list: 0, activate: 1, open: 1, go: 2, eval: 2, click: 2, close: 1, stop: 0 }[cmd]
   if (need === undefined || args.length < need) {
     console.error(usage)
     process.exit(2)

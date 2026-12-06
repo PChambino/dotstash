@@ -126,5 +126,7 @@ fi
 [ -n "$five" ] && out="$out  $(printf '%s5h%s %.0f%%' "$green" "$off" "$five")"
 
 [ -n "${TMUX_PANE:-}" ] && out="$out  ${green}tmux$off $TMUX_PANE"
+# Rex prints and accepts the last six hex digits of a block ID.
+[ -n "${REX_BLOCK:-}" ] && out="$out  ${green}rex$off $(printf '%s' "$REX_BLOCK" | tail -c 6)"
 
 printf '%s\n' "$out"

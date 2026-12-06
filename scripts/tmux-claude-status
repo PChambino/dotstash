@@ -3,8 +3,8 @@
 #   1:carwow-airflow 2:carwow-terraflake▪ 4:.dotstash▪▪
 #
 # One mark per session from claude-sessions, coloured by that session's status.
-# Named colours rather than cctop's hexes, so a mark is the same colour as the
-# same status in cs, and so terminal-overrides' *:RGB cannot come into it.
+# Named colours, so a mark matches the same status in cs and terminal-overrides' *:RGB
+# cannot come into it.
 #
 # Run for its side effects from status-right's #(): it sets @claude_status per
 # window, and window-status-format reads it back. Options set while a format is

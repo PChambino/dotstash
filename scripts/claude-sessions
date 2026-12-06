@@ -3,13 +3,13 @@
 #   session_id  project_path  branch  status  last_activity
 #   tmux_session  window_id  window_index  window_name  pane_id  last_prompt
 #
-# A join of cctop's ~/.cctop/sessions/<pid>.json against `list-panes`, ordered
-# by window then pane. Those files are keyed by pid, so they say nothing after
-# a reboot; --snapshot keeps a copy on disk, which is what `cs -r` reopens from.
+# Claude's own ~/.claude/sessions/<pid>.json joined against `list-panes`; the
+# prompt comes from history.jsonl. --snapshot keeps a copy for `cs -r`.
 
 set -u
 
-sessions=${CCTOP_SESSIONS:-$HOME/.cctop/sessions}
+sessions=${CLAUDE_SESSIONS_DIR:-$HOME/.claude/sessions}
+history=$HOME/.claude/history.jsonl
 snapshot=${CLAUDE_SESSIONS_SNAPSHOT:-$HOME/.local/state/claude/sessions.tsv}
 
 save=0
@@ -17,8 +17,7 @@ save=0
 
 [ -d "$sessions" ] || exit 1
 
-# $TMUX is "<socket>,<pid>,<session>"; the socket identifies this server.
-# Outside tmux, ask a running server, so a detached one is still visible.
+# $TMUX is "<socket>,<pid>,<session>"; outside tmux, ask a running server.
 socket=${TMUX:-}
 socket=${socket%%,*}
 [ -n "$socket" ] || socket=$(tmux display-message -p '#{socket_path}' 2>/dev/null)
@@ -28,43 +27,52 @@ tab=$(printf '\t')
 
 rows=$(
     {
-        tmux list-panes -a -F "P$tab#{pane_id}$tab#{session_name}$tab#{window_id}$tab#{window_index}$tab#{window_name}"
+        tmux -S "$socket" list-panes -a -F "P$tab#{pane_id}$tab#{session_name}$tab#{window_id}$tab#{window_index}$tab#{window_name}$tab#{@claude_pid}$tab#{@claude_cwd}$tab#{pane_tty}"
         # A session file outlives its process when Claude is SIGKILLed.
-        ps -eo pid= | awk -v t="$tab" '{print "L" t $1}'
-        # -mmin prunes hundreds of dead sessions. -exec {} + rather than xargs,
-        # which with no matches would run jq argumentless and hang on stdin.
-        find "$sessions" -name '*.json' -mmin -43200 -exec jq -r --arg sock "$socket" '
-            select(.terminal.multiplexer.name? == "tmux")
-            | select(.terminal.multiplexer.socket == $sock)
-            | select(.ended_at == null and .disconnected_at == null)
-            | select(.hidden != true)
-            | ["S", .terminal.multiplexer.pane_id, .session_id, .project_path,
-               (.branch // ""), (.status // "idle"), (.pid | tostring),
-               (.last_activity // "" | if . == "" then 0
-                else sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 end | tostring),
-               ((.last_prompt // "") | gsub("\\s+"; " ") | .[0:160])]
+        ps -eo pid=,tty= | awk -v t="$tab" '{print "L" t $1 t "/dev/" $2}'
+        [ -f "$history" ] && tail -n 2000 "$history" | jq -r '
+            select(.sessionId) | ["H", .sessionId, (.display | gsub("\\s+"; " ") | .[0:160])] | @tsv
+        ' 2>/dev/null
+        # -exec {} + rather than xargs, which with no matches would hang on stdin.
+        find "$sessions" -name '*.json' -exec jq -r '
+            ["S", (.tmux // "" | sub(".*\\."; "")), .sessionId, .cwd,
+               (if .status == "busy" then "working"
+                elif .status == "waiting" then
+                    (if .waitingFor == "input needed" then "waiting_input" else "waiting_permission" end)
+                else "idle" end),
+               (.pid | tostring), ((.updatedAt // 0) / 1000 | floor | tostring),
+               (.tmux // "" | sub(":.*"; ""))]
             | @tsv
         ' {} + 2>/dev/null
     } | awk -F"$tab" -v OFS="$tab" '
-        $1 == "P" { pane[$2] = $3 OFS $4 OFS $5 OFS $6; next }
-        $1 == "L" { live[$2]; next }
+        $1 == "P" { pane[$2] = $3 OFS $4 OFS $5 OFS $6; psess[$2] = $3; cpid[$2] = $7; ccwd[$2] = $8; ttypane[$9] = $2; next }
+        $1 == "L" { tty[$2] = $3; next }
+        $1 == "H" { prompt[$2] = $3; next }
 
         $1 == "S" {
-            p = $2; sid = $3; path = $4; branch = $5
-            state = $6; pid = $7; act = $8 + 0; prompt = $9
-            if (!(pid in live) || !(p in pane)) next
-            # A pane accumulates a file per run; the freshest is the live one.
+            p = $2; sid = $3; path = $4; state = $5; pid = $6; act = $7 + 0
+            if (!(pid in tty)) next
+            # Older versions do not record the pane; the tty finds it.
+            if (p == "") p = ttypane[tty[pid]]
+            # Pane ids are per server; the recorded session name guards reuse.
+            if (!(p in pane) || ($8 != "" && psess[p] != $8)) next
             if (p in seen) {
                 if (seen[p] >= act) next
             } else {
                 order[++n] = p
             }
             seen[p] = act
-            row[p] = sid OFS path OFS branch OFS state OFS act OFS pane[p] OFS p OFS prompt
+            # The statusline tracks the live cwd, which follows Claude into a worktree.
+            dir = (cpid[p] == pid && ccwd[p] != "") ? ccwd[p] : path
+            row[p] = dir OFS sid OFS path OFS state OFS act OFS pane[p] OFS p
+            sids[p] = sid
         }
 
-        END { for (i = 1; i <= n; i++) print row[order[i]] }
-    ' | sort -t"$tab" -k8,8n -k10.2,10n
+        END { for (i = 1; i <= n; i++) print row[order[i]] OFS prompt[sids[order[i]]] }
+    ' | while IFS="$tab" read -r dir sid path state act rest; do
+        branch=$(git -C "$dir" branch --show-current 2>/dev/null)
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sid" "$path" "${branch:-unknown}" "$state" "$act" "$rest"
+    done | sort -t"$tab" -k8,8n -k10.2,10n
 )
 
 [ -n "$rows" ] && printf '%s\n' "$rows"

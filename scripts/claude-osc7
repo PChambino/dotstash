@@ -1,0 +1,15 @@
+#!/bin/sh
+# Report Claude's new cwd to the terminal (OSC 7), so new splits open there. Hooked on
+# CwdChanged, and PostToolUse for EnterWorktree|ExitWorktree, which don't fire CwdChanged.
+
+path=$(jq -r '.new_cwd // .cwd // empty | split("/") | map(@uri) | join("/")')
+[ -n "$path" ] || exit 0
+
+pid=$PPID
+while [ "${pid:-1}" -gt 1 ] && [ "$(ps -o comm= -p "$pid")" != claude ]; do
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+done
+tty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+case $tty in ''|'?'|'??') exit 0 ;; esac
+
+printf '\033]7;file://%s%s\007' "$(hostname)" "$path" > "/dev/$tty" 2>/dev/null || true

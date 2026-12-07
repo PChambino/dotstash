@@ -56,16 +56,37 @@ rex.action{
   end,
 }
 
--- tmux's last-window: back to the tab focus was in before this one.
+-- tmux's last-window, across sessions: back to the tab focus was in before.
 rex.action{
   name = "last_tab",
   title = "Go to Last Tab",
   run = function(ctx)
-    local view = must(rex.session.view{})
-    must(rex.call("focus_history.reverse", {
-      session_id = ctx.session_id,
-      not_window_id = view.active_window_id,
-    }))
+    local view = rex.session.view{}
+    local moved, err = rex.call("focus_history.reverse", {
+      not_window_id = view and view.active_window_id,
+    })
+    if moved == nil then error(tostring(err), 0) end
+    -- The app keeps its own idea of the shown tab: a server-side focus change
+    -- alone leaves it behind, so have the app select the tab too.
+    if moved.window_id then
+      rex.client.queue("session.select", {
+        session_id = moved.session_id or ctx.session_id,
+        window_id = moved.window_id,
+      })
+    end
+  end,
+}
+
+-- tmux's bind -r: after ctrl+b H, more H/J/K/L keep resizing; any other key
+-- ends it and does what it normally does.
+rex.mode("repeat", { exclusive = false })
+rex.action{
+  name = "resize_repeat",
+  title = "Resize Pane, Repeatable",
+  args = { direction = "string" },
+  run = function(ctx, args)
+    rex.client.queue("pane.resize", { direction = args.direction })
+    rex.client.queue("client.mode.enter", { name = "repeat", once = true })
   end,
 }
 
@@ -113,7 +134,8 @@ local dirs = { left = "h", down = "j", up = "k", right = "l" }
 for dir, vi in pairs(dirs) do
   prefix(dir, "pane.focus." .. dir)
   prefix(vi, "pane.focus." .. dir)
-  prefix("shift+" .. vi, "pane.resize", { direction = dir })
+  prefix("shift+" .. vi, "resize_repeat", { direction = dir })
+  rex.bind("repeat/shift+" .. vi, "resize_repeat", { direction = dir })
   prefix("shift+" .. dir, "pane.move." .. dir)
 end
 prefix("o", "pane.focus_next")

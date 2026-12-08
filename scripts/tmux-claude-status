@@ -80,6 +80,20 @@ fi
 # Beside this script, wherever it was linked to, rather than on tmux's PATH.
 rows=$("$(dirname "$0")/claude-sessions" --snapshot) || exit 0
 
+# Printed for status-right: the sessions that aren't idle, grouped by tmux session.
+{
+    printf '%s\n' "$palette" | awk -v t="$tab" '{print "C" t $1 t $2}'
+    [ -n "$rows" ] && printf '%s\n' "$rows" | awk '{print "S\t" $0}'
+} | awk -F"$tab" '
+    $1 == "C" { colour[$2] = $3; next }
+    $5 == "idle" { next }
+    {
+        if (!($7 in marks)) order[++n] = $7
+        marks[$7] = marks[$7] (($5 in colour) ? colour[$5] : "") "▪"
+    }
+    END { for (i = 1; i <= n; i++) printf "#[default][%s %s#[default]] ", order[i], marks[order[i]] }
+'
+
 changed=$(
     {
         printf '%s\n' "$palette" | awk -v t="$tab" '{print "C" t $1 t $2}'

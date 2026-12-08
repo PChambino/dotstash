@@ -43,11 +43,17 @@ function cs -d "list, jump to, or reopen Claude sessions"
         __cs_unpark $parked $argv
         return
     else if set -q _flag_menu
-        __cs_menu $parked $argv
+        __cs_menu $snapshot $argv
         return
     end
 
-    set -l rows (claude-sessions)
+    # Picking reads the snapshot the status bar keeps fresh, as claude-sessions is slow.
+    set -l rows
+    if set -q _flag_pick; and __cs_fresh $snapshot
+        set rows (cat $snapshot)
+    else
+        set rows (claude-sessions)
+    end
     set -l dead 0
     if not set -q rows[1]
         test -s $snapshot
@@ -242,6 +248,8 @@ end
 # Freshest first, the tmux session ahead of each row once there is more than one.
 function __cs_pick
     set -l rows (printf '%s\n' $argv | sort -t\t -k5,5rn)
+    # Unset in fish -c, as in a tmux popup.
+    set -q COLUMNS[1]; or set -lx COLUMNS (tput cols 2>/dev/null)
     set -l opt
     test (printf '%s\n' $rows | cut -f6 | sort -u | count) -gt 1
     and set opt -s
@@ -424,9 +432,15 @@ function __cs_unpark -a dir stem client
 end
 
 # display-menu: park the client's session, or unpark one, newest first.
-function __cs_menu -a dir client
+function __cs_menu -a snapshot client
+    set -l dir (dirname $snapshot)/parked
     set -l cur (tmux display-message -p -c $client '#S')
-    set -l rows (claude-sessions | awk -F\t -v s="$cur" '$6 == s')
+    set -l rows
+    if __cs_fresh $snapshot
+        set rows (awk -F\t -v s="$cur" '$6 == s' $snapshot)
+    else
+        set rows (claude-sessions | awk -F\t -v s="$cur" '$6 == s')
+    end
     set -l stem (string escape --style=url -- $cur)
 
     set -l items
@@ -463,4 +477,10 @@ function __cs_menu -a dir client
     and set -a items '-nothing parked' '' ''
 
     tmux display-menu -c $client -x C -y C -T ' sessions ' $items
+end
+
+# Written by the status bar within the last half minute.
+function __cs_fresh -a file
+    test -e $file
+    and test (math (date +%s) - (stat -f %m $file)) -lt 30
 end

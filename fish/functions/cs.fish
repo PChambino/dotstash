@@ -3,7 +3,7 @@
 # Live rows come from claude-sessions; after a reboot there are none, and the
 # snapshot tmux-claude-status keeps on an interval is what -r reopens from.
 function cs -d "list, jump to, or reopen Claude sessions"
-    argparse -X 1 h/help p/pick r/restore colours -- $argv
+    argparse -X 2 h/help p/pick r/restore colours park unpark menu -- $argv
     or return 1
 
     if set -q _flag_help
@@ -14,6 +14,9 @@ function cs -d "list, jump to, or reopen Claude sessions"
             'cs -p <name>    pick among the matching ones' \
             'cs -r           reopen the previous server\'s sessions' \
             'cs -r <name>    reopen only the matching ones' \
+            'cs --park [s]   save the Claude sessions of tmux session s, and close it' \
+            'cs --unpark s   reopen a parked session' \
+            'cs --menu       the park/unpark menu, as tmux prefix X shows it' \
             'cs --colours    show the status colours'
         return 0
     end
@@ -29,6 +32,18 @@ function cs -d "list, jump to, or reopen Claude sessions"
 
     if set -q _flag_restore
         __cs_restore $snapshot $argv
+        return
+    end
+
+    set -l parked (dirname $snapshot)/parked
+    if set -q _flag_park
+        __cs_park $parked $argv
+        return
+    else if set -q _flag_unpark
+        __cs_unpark $parked $argv
+        return
+    else if set -q _flag_menu
+        __cs_menu $parked $argv
         return
     end
 
@@ -246,9 +261,8 @@ end
 
 function __cs_jump
     set -l f (string split \t -- $argv[1])
-    tmux switch-client -t $f[6]
-    tmux select-window -t $f[7]
-    tmux select-pane -t $f[10]
+    # One switch to the pane, so tmux's back history records where we came from.
+    tmux switch-client -t $f[10]
 end
 
 # Backs `cs -r`. Live sessions are filtered out, so .prev runs dry as they come
@@ -358,4 +372,95 @@ function __cs_open
     if not set -q TMUX; and set -q names[1]
         tmux attach -t "=$names[1]"
     end
+end
+
+# Parked sessions are files named after the url-escaped tmux session, which
+# keeps the name intact through tmux and fish quoting.
+function __cs_park -a dir name
+    test -n "$name"
+    or set name (tmux display-message -p '#S')
+    set name (string unescape --style=url -- $name)
+
+    set -l rows
+    for row in (claude-sessions)
+        test (string split \t -- $row)[6] = "$name"
+        and set -a rows $row
+    end
+    if not set -q rows[1]
+        echo "cs: no Claude sessions in '$name'" >&2
+        return 1
+    end
+
+    mkdir -p $dir
+    and printf '%s\n' $rows >>$dir/(string escape --style=url -- $name).tsv
+    and tmux kill-session -t "=$name"
+end
+
+# Reopens like `cs -r`, skipping sessions already live; switches [client] to it.
+function __cs_unpark -a dir stem client
+    set -l file $dir/$stem.tsv
+    if not test -s $file
+        echo "cs: nothing parked as '$stem'" >&2
+        return 1
+    end
+
+    set -l live
+    for row in (claude-sessions)
+        set -a live (string split \t -- $row)[1]
+    end
+    set -l name (string split \t -- (head -n1 $file))[6]
+    set -l rows
+    for row in (cat $file)
+        contains -- (string split \t -- $row)[1] $live
+        or set -a rows $row
+    end
+
+    set -q rows[1]
+    and __cs_open $rows >/dev/null
+    rm -f $file
+
+    test -n "$client"
+    and tmux switch-client -c $client -t "=$name"
+end
+
+# display-menu: park the client's session, or unpark one, newest first.
+function __cs_menu -a dir client
+    set -l cur (tmux display-message -p -c $client '#S')
+    set -l rows (claude-sessions | awk -F\t -v s="$cur" '$6 == s')
+    set -l stem (string escape --style=url -- $cur)
+
+    set -l items
+    if set -q rows[1]
+        set -l busy (printf '%s\n' $rows | awk -F\t '$4 == "working"' | count)
+        set -l note (count $rows)' claude'
+        test $busy -gt 0
+        and set note "$note, $busy working"
+        set -a items "park $cur  #[dim]$note" p "run -b \"fish -c 'cs --park $stem'\""
+    else
+        set -a items "-park $cur  (no claude)" '' ''
+    end
+    set -a items '' '' ''
+
+    set -l now (date +%s)
+    set -l key 1
+    set -l files $dir/*.tsv
+    set -q files[1]
+    and set files (ls -t $files)
+    for file in $files
+        set -l f (string split \t -- (head -n1 $file))
+        set -l secs (math $now - (stat -f %m $file))
+        set -l age (math -s0 $secs / 60)m
+        test $secs -ge 3600; and set age (math -s0 $secs / 3600)h
+        test $secs -ge 86400; and set age (math -s0 $secs / 86400)d
+        set -l k ''
+        test $key -le 9; and set k $key
+        set -l s (path change-extension '' (path basename $file))
+        set -a items "$f[6]  #[dim]$age, "(count < $file)" claude" "$k" \
+            "run -b \"fish -c 'cs --unpark $s $client'\""
+        set key (math $key + 1)
+    end
+    test $key -eq 1
+    and set -a items '-nothing parked' '' ''
+
+    tmux display-menu -c $client -x C -y C -T ' sessions ' $items
 end

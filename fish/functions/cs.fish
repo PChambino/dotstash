@@ -257,11 +257,14 @@ function __cs_pick
     set -l display (printf '%s\n' $rows | __cs_format $opt)
     set -l lines
     for i in (seq (count $rows))
-        set -a lines (printf '%s\t%s' $i $display[$i])
+        set -a lines (printf '%s\t%s\t%s' $i (string split \t -- $rows[$i])[10] $display[$i])
     end
 
+    # The pane as it looks now, trailing blank lines dropped so follow lands on its last output.
     set -l sel (printf '%s\n' $lines \
-        | fzf --delimiter=\t --with-nth=2 --ansi --prompt='claude> ')
+        | fzf --delimiter=\t --with-nth=3 --ansi --prompt='claude> ' \
+            --preview="tmux capture-pane -ep -t {2} 2>/dev/null | awk 'NF { n = NR } { l[NR] = \$0 } END { for (i = 1; i <= n; i++) print l[i] }'" \
+            --preview-window=down,60%,follow)
     test -n "$sel"
     or return 1
     echo $rows[(string split \t -- $sel)[1]]

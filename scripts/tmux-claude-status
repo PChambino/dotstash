@@ -80,25 +80,12 @@ fi
 # Beside this script, wherever it was linked to, rather than on tmux's PATH.
 rows=$("$(dirname "$0")/claude-sessions" --snapshot) || exit 0
 
-# Printed for status-right: the sessions that aren't idle, grouped by tmux session.
-{
-    printf '%s\n' "$palette" | awk -v t="$tab" '{print "C" t $1 t $2}'
-    [ -n "$rows" ] && printf '%s\n' "$rows" | awk '{print "S\t" $0}'
-} | awk -F"$tab" '
-    $1 == "C" { colour[$2] = $3; next }
-    $5 == "idle" { next }
-    {
-        if (!($7 in marks)) order[++n] = $7
-        marks[$7] = marks[$7] (($5 in colour) ? colour[$5] : "") "▪"
-    }
-    END { for (i = 1; i <= n; i++) printf "#[default][%s %s#[default]] ", order[i], marks[order[i]] }
-'
-
 changed=$(
     {
         printf '%s\n' "$palette" | awk -v t="$tab" '{print "C" t $1 t $2}'
-        # Every window, so one whose last session just went can be cleared.
+        # Every window and session, so one whose last session just went can be cleared.
         tmux list-windows -a -F "W$tab#{window_id}$tab#{@claude_status}"
+        tmux list-sessions -F "T$tab#{session_id}$tab#{session_name}$tab#{@claude_marks}"
         [ -n "$rows" ] && printf '%s\n' "$rows" | awk '{print "S\t" $0}'
     } | awk -F"$tab" -v OFS="$tab" '
         BEGIN { mark = "▪" }
@@ -107,17 +94,25 @@ changed=$(
 
         $1 == "W" { win[$2]; current[$2] = $3; next }
 
-        # S, then the eleven columns: status is 5, window_id is 8.
+        $1 == "T" { sid[$3] = $2; scurrent[$3] = $4; next }
+
+        # S, then the eleven columns: status is 5, tmux session is 7, window_id is 8.
         $1 == "S" {
             state = $5
             if (!(state in colour)) state = "idle"
             marks[$8] = marks[$8] colour[state] mark
+            # Sessions show only the ones that are busy or waiting.
+            if (state != "idle") smarks[$7] = smarks[$7] colour[state] mark
         }
 
         END {
             for (w in win) {
                 text = (w in marks) ? marks[w] : ""
-                if (text != current[w]) print w, text
+                if (text != current[w]) print "w", w, text
+            }
+            for (n in sid) {
+                text = (n in smarks) ? smarks[n] : ""
+                if (text != scurrent[n]) print "s", sid[n], text
             }
         }
     '
@@ -125,11 +120,15 @@ changed=$(
 
 [ -n "$changed" ] || exit 0
 
-printf '%s\n' "$changed" | while IFS="$tab" read -r win text; do
+printf '%s\n' "$changed" | while IFS="$tab" read -r kind target text; do
+    case $kind in
+    w) option=@claude_status flag=-w ;;
+    s) option=@claude_marks flag= ;;
+    esac
     if [ -n "$text" ]; then
-        tmux set -w -t "$win" @claude_status "$text"
+        tmux set $flag -t "$target" $option "$text"
     else
-        tmux set -uw -t "$win" @claude_status
+        tmux set -u $flag -t "$target" $option
     fi
 done
 

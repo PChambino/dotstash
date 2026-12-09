@@ -25,9 +25,12 @@ socket=${socket%%,*}
 
 tab=$(printf '\t')
 
+# Fails while the server shuts down; carrying on would snapshot every session as gone.
+panes=$(tmux -S "$socket" list-panes -a -F "P$tab#{pane_id}$tab#{session_name}$tab#{window_id}$tab#{window_index}$tab#{window_name}$tab#{@claude_pid}$tab#{@claude_cwd}$tab#{pane_tty}") || exit 1
+
 rows=$(
     {
-        tmux -S "$socket" list-panes -a -F "P$tab#{pane_id}$tab#{session_name}$tab#{window_id}$tab#{window_index}$tab#{window_name}$tab#{@claude_pid}$tab#{@claude_cwd}$tab#{pane_tty}"
+        printf '%s\n' "$panes"
         # A session file outlives its process when Claude is SIGKILLed.
         ps -eo pid=,tty= | awk -v t="$tab" '{print "L" t $1 t "/dev/" $2}'
         [ -f "$history" ] && tail -n 2000 "$history" | jq -r '

@@ -45,7 +45,7 @@ rows=$(
             | @tsv
         ' {} + 2>/dev/null
     } | awk -F"$tab" -v OFS="$tab" '
-        $1 == "P" { pane[$2] = $3 OFS $4 OFS $5 OFS $6; psess[$2] = $3; cpid[$2] = $7; ccwd[$2] = $8; ttypane[$9] = $2; next }
+        $1 == "P" { pane[$2] = $3 OFS $4 OFS $5 OFS $6; ptty[$2] = $9; cpid[$2] = $7; ccwd[$2] = $8; ttypane[$9] = $2; next }
         $1 == "L" { tty[$2] = $3; next }
         $1 == "H" { prompt[$2] = $3; next }
 
@@ -54,8 +54,8 @@ rows=$(
             if (!(pid in tty)) next
             # Older versions do not record the pane; the tty finds it.
             if (p == "") p = ttypane[tty[pid]]
-            # Pane ids are per server; the recorded session name guards reuse.
-            if (!(p in pane) || ($8 != "" && psess[p] != $8)) next
+            # Pane ids are per server: a reused one sits on another tty. Moved panes keep theirs.
+            if (!(p in pane) || ptty[p] != tty[pid]) next
             if (p in seen) {
                 if (seen[p] >= act) next
             } else {

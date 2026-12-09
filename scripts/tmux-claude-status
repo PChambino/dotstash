@@ -86,6 +86,7 @@ changed=$(
         # Every window and session, so one whose last session just went can be cleared.
         tmux list-windows -a -F "W$tab#{window_id}$tab#{@claude_status}"
         tmux list-sessions -F "T$tab#{session_id}$tab#{session_name}$tab#{@claude_marks}"
+        tmux list-panes -a -F "Q$tab#{pane_id}$tab#{@claude_mark}"
         [ -n "$rows" ] && printf '%s\n' "$rows" | awk '{print "S\t" $0}'
     } | awk -F"$tab" -v OFS="$tab" '
         BEGIN { mark = "▪" }
@@ -96,19 +97,26 @@ changed=$(
 
         $1 == "T" { sid[$3] = $2; scurrent[$3] = $4; next }
 
-        # S, then the eleven columns: status is 5, tmux session is 7, window_id is 8.
+        $1 == "Q" { pane[$2]; pcurrent[$2] = $3; next }
+
+        # S, then the eleven columns: status is 5, tmux session is 7, window_id is 8, pane_id is 11.
         $1 == "S" {
             state = $5
             if (!(state in colour)) state = "idle"
             marks[$8] = marks[$8] colour[state] mark
             # Sessions show only the ones that are busy or waiting.
             if (state != "idle") smarks[$7] = smarks[$7] colour[state] mark
+            pmarks[$11] = pmarks[$11] colour[state] mark
         }
 
         END {
             for (w in win) {
                 text = (w in marks) ? marks[w] : ""
                 if (text != current[w]) print "w", w, text
+            }
+            for (p in pane) {
+                text = (p in pmarks) ? pmarks[p] : ""
+                if (text != pcurrent[p]) print "p", p, text
             }
             for (n in sid) {
                 text = (n in smarks) ? smarks[n] : ""
@@ -124,6 +132,7 @@ printf '%s\n' "$changed" | while IFS="$tab" read -r kind target text; do
     case $kind in
     w) option=@claude_status flag=-w ;;
     s) option=@claude_marks flag= ;;
+    p) option=@claude_mark flag=-p ;;
     esac
     if [ -n "$text" ]; then
         tmux set $flag -t "$target" $option "$text"

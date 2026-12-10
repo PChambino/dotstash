@@ -161,7 +161,7 @@ function __cs_format
 
     begin
         __cs_palette | awk '{print "C\t" $1 "\t" $2 "\t" $3}'
-        tmux list-panes -a -F "W	#{pane_id}	#{@claude_cwd}" 2>/dev/null
+        tmux list-panes -a -F "W	#{pane_id}	#{@claude_cwd}	#{pane_title}" 2>/dev/null
         cat
     end | awk -F\t -v now=(date +%s) -v cols=$COLUMNS -v sess=$sess '
         function fit(s, n) {
@@ -171,13 +171,13 @@ function __cs_format
             esc = sprintf("%c", 27); off = esc "[0m"
             dim = esc "[2m"; cyan = esc "[36m"; blue = esc "[34m"; red = esc "[31m"
             # COLUMNS is unset when fish is not interactive.
-            room = (cols > 0 ? cols : 120) - 45 - (sess ? 10 : 0)
-            if (room > 50) room = 50
+            room = (cols > 0 ? cols : 120) - 41 - (sess ? 11 : 0)
+            if (room > 60) room = 60
             if (room < 20) room = 20
         }
 
         $1 == "C" { c[$2] = esc "[" $3 "m"; label[$2] = $4; next }
-        $1 == "W" { live[$2] = $3; next }
+        $1 == "W" { live[$2] = $3; title[$2] = $4; next }
 
         {
             path = $2; branch = $3; state = $4; act = $5
@@ -208,7 +208,10 @@ function __cs_format
                 plain = name (branch == "" ? "" : " git:(" branch ")")
             }
             repo = cyan name off (branch == "" ? "" : " " blue "git:(" red branch blue ")" off)
-            pad = sprintf("%" (room - length(plain) + 1) "s", "")
+
+            # The task title of a live Claude pane, as in the tmux pickers, without its spinner.
+            t = title[pane]
+            if (pane in live && sub(/^[^A-Za-z0-9]+ /, "", t)) { text = fit(t, room) } else text = repo
 
             secs = now - act
             if (act == 0)          age = "-"
@@ -217,12 +220,11 @@ function __cs_format
             else                   age = int(secs / 86400) "d"
 
             if (!(state in c)) c[state] = c["idle"]
-            shown = (state in label) ? label[state] : state
+            head = fit(wname, 26)
 
-            printf "%s%-22s %s%s%s%-10s%s %4s\n",
-                (sess ? dim sprintf("%-10s", fit(tsess, 9)) off : ""),
-                fit(widx ":" wname, 22), repo, pad,
-                c[state], fit(shown, 10), off, age
+            printf "%s%s %s▪%s%" (26 - length(head)) "s %s%4s%s  %s\n",
+                (sess ? dim sprintf("%-11s", fit(tsess ":" widx, 10)) off : dim sprintf("%-4s", widx) off),
+                head, c[state], off, "", dim, age, off, text
         }'
 end
 

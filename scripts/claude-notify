@@ -1,0 +1,25 @@
+#!/bin/sh
+# Claude Code Notification hook: a Ghostty notification that says where the Claude is,
+#   carwow · flatmin
+#   Fivetran bucket in de-lake: Claude needs your permission
+# Claude writes the returned terminalSequence (OSC 777) to the terminal itself.
+
+set -u
+
+input=$(cat)
+field() { printf '%s' "$input" | jq -r "$1 // empty" 2>/dev/null; }
+
+where= task=
+if [ -n "${TMUX_PANE:-}" ]; then
+    where=$(tmux display -p -t "$TMUX_PANE" '#{session_name} · #{window_name}' 2>/dev/null)
+    task=$(tmux display -p -t "$TMUX_PANE" '#{s/^[^A-Za-z0-9]+ //:pane_title}' 2>/dev/null)
+fi
+[ -n "$where" ] || where=$(basename "$(field .cwd)")
+
+msg=$(field .message)
+body=${task:+$task: }${msg:-Claude needs you}
+
+# OSC 777 separates its fields with semicolons.
+clean() { printf '%s' "$1" | tr ';\n' ', '; }
+seq=$(printf '\033]777;notify;%s;%s\007' "$(clean "$where")" "$(clean "$body")")
+jq -nc --arg seq "$seq" '{terminalSequence: $seq}'

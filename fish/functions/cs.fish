@@ -1,9 +1,9 @@
 # List, jump to, and reopen the Claude sessions living in tmux panes.
 #
-# Live rows come from claude-sessions; after a reboot there are none, and the
-# snapshot tmux-claude-status keeps on an interval is what -r reopens from.
+# Live rows come from claude-sessions; after a reboot there are none, and -r
+# reopens the last state in the history tmux-claude-status keeps.
 function cs -d "list, jump to, or reopen Claude sessions"
-    argparse -X 2 h/help p/pick r/restore colours park unpark menu -- $argv
+    argparse -X 2 h/help p/pick r/restore 'from=' colours park unpark menu -- $argv
     or return 1
 
     if set -q _flag_help
@@ -14,6 +14,7 @@ function cs -d "list, jump to, or reopen Claude sessions"
             'cs -p <name>    pick among the matching ones' \
             'cs -r           reopen the previous server\'s sessions' \
             'cs -r <name>    reopen only the matching ones' \
+            'cs --from file  reopen from a snapshot file, e.g. one in history/' \
             'cs --park [s]   save the Claude sessions of tmux session s, and close it' \
             'cs --unpark s   reopen a parked session' \
             'cs --menu       the park/unpark menu, as tmux prefix X shows it' \
@@ -27,11 +28,16 @@ function cs -d "list, jump to, or reopen Claude sessions"
     end
 
     set -l snapshot ~/.local/state/claude/sessions.tsv
-    set -q CLAUDE_SESSIONS_SNAPSHOT
-    and set snapshot $CLAUDE_SESSIONS_SNAPSHOT
 
-    if set -q _flag_restore
-        __cs_restore $snapshot $argv
+    if set -q _flag_restore; or set -q _flag_from
+        set -l file $_flag_from
+        set -q file[1]
+        or set file (__cs_last_state)
+        or begin
+            echo 'cs: no history to reopen from' >&2
+            return 1
+        end
+        __cs_restore $file $argv
         return
     end
 
@@ -56,14 +62,14 @@ function cs -d "list, jump to, or reopen Claude sessions"
     end
     set -l dead 0
     if not set -q rows[1]
-        test -s $snapshot
+        set -l last (__cs_last_state)
         or begin
             echo 'cs: no Claude sessions' >&2
             return 1
         end
-        set rows (cat $snapshot)
+        set rows (cat $last)
         set dead 1
-        echo 'cs: nothing live — this is the last snapshot, `cs -r` reopens it' >&2
+        echo 'cs: nothing live — these were the last ones, `cs -r` reopens them' >&2
     end
 
     if set -q _flag_pick
@@ -278,10 +284,9 @@ function __cs_jump
     tmux switch-client -t $f[10]
 end
 
-# Backs `cs -r`. Live sessions are filtered out, so .prev runs dry as they come
-# back up and the search falls through to this server's own snapshot.
-function __cs_restore -d "Reopen the previous server's sessions"
-    set -l snapshot $argv[1]
+# Backs `cs -r` and --from; sessions already running are left out.
+function __cs_restore -d "Reopen the sessions in a snapshot file"
+    set -l file $argv[1]
     set -e argv[1]
 
     set -l live
@@ -289,41 +294,24 @@ function __cs_restore -d "Reopen the previous server's sessions"
         set -a live (string split \t -- $row)[1]
     end
 
-    # Until this server snapshots, the snapshot is the previous server's.
-    set -l files $snapshot.prev $snapshot
-    set -l socket (tmux display-message -p '#{socket_path}' 2>/dev/null)
-    set -l born
-    set -q socket[1]
-    and set born (stat -f %B $socket 2>/dev/null)
-    set -l wrote (stat -f %m $snapshot 2>/dev/null)
-    if not set -q born[1]; or test "$wrote" -lt "$born" 2>/dev/null
-        set files $snapshot
-    end
-
     set -l rows
-    for file in $files
-        test -s $file
-        or continue
-        set rows
-        for row in (cat $file)
-            set -l f (string split \t -- $row)
-            contains -- $f[1] $live
-            and continue
-            if set -q argv[1]
-                string match -qi -- "*$argv[1]*" "$f[9] $f[2] $f[3]"
-                or continue
-            end
-            set -a rows $row
+    for row in (cat $file)
+        set -l f (string split \t -- $row)
+        contains -- $f[1] $live
+        and continue
+        if set -q argv[1]
+            string match -qi -- "*$argv[1]*" "$f[9] $f[2] $f[3]"
+            or continue
         end
-        set -q rows[1]
-        and break
+        set -a rows $row
     end
 
     if not set -q rows[1]
-        echo 'cs: nothing to reopen'
+        echo "cs: nothing to reopen from $file"
         return 0
     end
 
+    echo "from $file"
     __cs_list $rows
     read -l -P "reopen "(count $rows)" session(s)? [y/N] " reply
     or return 1
@@ -331,6 +319,49 @@ function __cs_restore -d "Reopen the previous server's sessions"
     or return 1
 
     __cs_open $rows
+end
+
+# The previous server's last state in history/, see claude-sessions. Its final
+# files may be a reboot stopping Claude, so among them and the newest one from
+# before them, the one with the most sessions.
+function __cs_last_state
+    set -l dir ~/.local/state/claude/history
+    set -l files $dir/*.tsv
+    set -q files[1]
+    or return 1
+
+    set -l current
+    set -l socket (tmux display-message -p '#{socket_path}' 2>/dev/null)
+    and set current (stat -f %B $socket 2>/dev/null)
+    set -l prev
+    for born in (string replace -r -- '-.*' '' (path basename $files) | sort -un)
+        test "$born" = "$current"
+        or set prev $born
+    end
+    set -q prev[1]
+    or return 1
+
+    set -l mine $dir/$prev-*.tsv
+    set -l end (stat -f %m $mine[-1])
+    set -l picks
+    for f in $mine
+        if test (stat -f %m $f) -lt (math $end - 120)
+            set picks $f
+        else
+            set -a picks $f
+        end
+    end
+
+    set -l best
+    set -l most 0
+    for f in $picks
+        set -l n (count < $f)
+        if test $n -ge $most
+            set best $f
+            set most $n
+        end
+    end
+    echo $best
 end
 
 # Each tmux session the snapshot recorded is reused if running, else recreated;

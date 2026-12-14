@@ -4,13 +4,14 @@
 #   tmux_session  window_id  window_index  window_name  pane_id  last_prompt
 #
 # Claude's own ~/.claude/sessions/<pid>.json joined against `list-panes`; the
-# prompt comes from history.jsonl. --snapshot keeps a copy for `cs -r`.
+# prompt comes from history.jsonl. --snapshot keeps the latest in sessions.tsv,
+# and every change as a new file in history/ for `cs -r`.
 
 set -u
 
 sessions=${CLAUDE_SESSIONS_DIR:-$HOME/.claude/sessions}
 history=$HOME/.claude/history.jsonl
-snapshot=${CLAUDE_SESSIONS_SNAPSHOT:-$HOME/.local/state/claude/sessions.tsv}
+snapshot=$HOME/.local/state/claude/sessions.tsv
 
 save=0
 [ "${1:-}" = --snapshot ] && save=1
@@ -82,24 +83,22 @@ rows=$(
 
 [ "$save" = 1 ] || exit 0
 
-# Written even when empty; the guards above caught the missing-listing cases.
-mkdir -p "$(dirname "$snapshot")" 2>/dev/null || exit 0
+mkdir -p "$(dirname "$snapshot")/history" 2>/dev/null || exit 0
 
-# The socket is born with the server, so a snapshot older than it belongs to a
-# server that is gone: keep it as .prev. Empty ones are dropped, not promoted.
-born=$(stat -f %B "$socket" 2>/dev/null) || born=
-wrote=$(stat -f %m "$snapshot" 2>/dev/null) || wrote=
-if [ -n "$born" ] && [ -n "$wrote" ] && [ "$wrote" -lt "$born" ]; then
-    if [ -s "$snapshot" ]; then
-        mv -f "$snapshot" "$snapshot.prev" 2>/dev/null
-    else
-        rm -f "$snapshot"
-    fi
-fi
+# The latest, for the pickers; empty when no Claude is running.
 tmp=$snapshot.$$
-if [ -n "$rows" ]; then
-    printf '%s\n' "$rows" > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
-else
-    : > "$tmp" 2>/dev/null || exit 0
-fi
-mv -f "$tmp" "$snapshot" 2>/dev/null || rm -f "$tmp"
+printf '%s' "${rows:+$rows
+}" > "$tmp" 2>/dev/null && mv -f "$tmp" "$snapshot" 2>/dev/null || rm -f "$tmp"
+
+# History: a new file whenever sessions or their places change, named
+# <server birth>-<time>.tsv. Never rewritten, never empty: as a reboot stops
+# Claude before tmux, the last ones shrink, and `cs -r` looks past them.
+[ -n "$rows" ] || exit 0
+born=$(stat -f %B "$socket" 2>/dev/null) || born=0
+key() { cut -f1,6,8,9,10 | sort; }
+last=$(ls "$(dirname "$snapshot")/history/$born"-*.tsv 2>/dev/null | tail -1)
+[ -n "$last" ] && [ "$(printf '%s\n' "$rows" | key)" = "$(key < "$last")" ] && exit 0
+file=$(dirname "$snapshot")/history/$born-$(date +%Y%m%d-%H%M%S).tsv
+[ -e "$file" ] && exit 0
+printf '%s\n' "$rows" > "$file.$$" 2>/dev/null && mv -n "$file.$$" "$file"
+rm -f "$file.$$"

@@ -140,7 +140,7 @@ end
 function __cs_palette
     printf '%s\n' \
         'working            32 working' \
-        'compacting         96 compacting' \
+        'background         96 background' \
         'idle               38;5;248 idle' \
         'waiting_input      93 waiting' \
         'waiting_permission 31 permission' \
@@ -188,6 +188,8 @@ function __cs_format
         {
             path = $2; branch = $3; state = $4; act = $5
             tsess = $6; widx = $8; wname = $9; pane = $10
+            # Idle with shells left: background ones, as in the tmux marks.
+            if (state == "idle" && $12 > 0) state = "background"
 
             # The live cwd follows Claude into a worktree; a recycled pane id
             # from another server would not sit under the same path.

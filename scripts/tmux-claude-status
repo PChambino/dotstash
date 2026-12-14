@@ -2,7 +2,8 @@
 # tmux window indicators for the Claude sessions running inside them.
 #   1:carwow-airflow 2:carwow-terraflake▪ 4:.dotstash▪▪
 #
-# One mark per session from claude-sessions, coloured by that session's status.
+# One mark per session from claude-sessions, coloured by that session's status;
+# background is an idle one whose background shells still run.
 # Named colours, so a mark matches the same status in cs and terminal-overrides' *:RGB
 # cannot come into it.
 #
@@ -17,7 +18,7 @@ tab=$(printf '\t')
 
 # The one colour table, shared by the marks below and --colours.
 palette='working #[default]
-compacting #[fg=brightcyan]
+background #[fg=brightcyan]
 idle #[fg=colour248]
 waiting_input #[fg=brightyellow]
 waiting_permission #[fg=red]
@@ -99,14 +100,16 @@ changed=$(
 
         $1 == "Q" { pane[$2]; pcurrent[$2] = $3; next }
 
-        # S, then the eleven columns: status is 5, tmux session is 7, window_id is 8, pane_id is 11.
+        # S, then the columns: status is 5, tmux session is 7, window_id is 8, pane_id is 11, shells is 13.
         $1 == "S" {
             state = $5
             if (!(state in colour)) state = "idle"
-            marks[$8] = marks[$8] colour[state] mark
-            # Sessions show only the ones that are busy or waiting.
-            if (state != "idle") smarks[$7] = smarks[$7] colour[state] mark
-            pmarks[$11] = pmarks[$11] colour[state] mark
+            if (state == "idle" && $13 > 0) state = "background"
+            m = colour[state] mark
+            marks[$8] = marks[$8] m
+            # Sessions show only the ones that are busy, waiting or running something.
+            if (state != "idle") smarks[$7] = smarks[$7] m
+            pmarks[$11] = pmarks[$11] m
         }
 
         END {

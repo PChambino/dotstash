@@ -1,7 +1,10 @@
 #!/bin/sh
 # One line per live Claude session in this tmux server, tab separated:
 #   session_id  project_path  branch  status  last_activity
-#   tmux_session  window_id  window_index  window_name  pane_id  last_prompt
+#   tmux_session  window_id  window_index  window_name  pane_id  last_prompt  shells
+#
+# shells counts the Bash-tool shells under each Claude: when it is not working,
+# those are background ones.
 #
 # Claude's own ~/.claude/sessions/<pid>.json joined against `list-panes`; the
 # prompt comes from history.jsonl. --snapshot keeps the latest in sessions.tsv,
@@ -34,6 +37,7 @@ rows=$(
         printf '%s\n' "$panes"
         # A session file outlives its process when Claude is SIGKILLed.
         ps -eo pid=,tty= | awk -v t="$tab" '{print "L" t $1 t "/dev/" $2}'
+        ps -wweo ppid=,command= | awk -v t="$tab" '$2 == "/bin/zsh" && /shell-snapshots\/snapshot-/ {print "B" t $1}'
         [ -f "$history" ] && tail -n 2000 "$history" | jq -r '
             select(.sessionId) | ["H", .sessionId, (.display | gsub("\\s+"; " ") | .[0:160])] | @tsv
         ' 2>/dev/null
@@ -52,6 +56,7 @@ rows=$(
         $1 == "P" { pane[$2] = $3 OFS $4 OFS $5 OFS $6; ptty[$2] = $9; cpid[$2] = $7; ccwd[$2] = $8; ttypane[$9] = $2; next }
         $1 == "L" { tty[$2] = $3; next }
         $1 == "H" { prompt[$2] = $3; next }
+        $1 == "B" { shells[$2]++; next }
 
         $1 == "S" {
             p = $2; sid = $3; path = $4; state = $5; pid = $6; act = $7 + 0
@@ -70,9 +75,10 @@ rows=$(
             dir = (cpid[p] == pid && ccwd[p] != "") ? ccwd[p] : path
             row[p] = dir OFS sid OFS path OFS state OFS act OFS pane[p] OFS p
             sids[p] = sid
+            nsh[p] = shells[pid] + 0
         }
 
-        END { for (i = 1; i <= n; i++) print row[order[i]] OFS prompt[sids[order[i]]] }
+        END { for (i = 1; i <= n; i++) print row[order[i]] OFS prompt[sids[order[i]]] OFS nsh[order[i]] }
     ' | while IFS="$tab" read -r dir sid path state act rest; do
         branch=$(git -C "$dir" branch --show-current 2>/dev/null)
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sid" "$path" "${branch:-unknown}" "$state" "$act" "$rest"

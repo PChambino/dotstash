@@ -136,22 +136,22 @@ function __cs_match
     printf '%s\n' $hits | sort -t\t -k5,5rn
 end
 
-# status  SGR  label; the one table the listing and --colours share.
+# status  SGR; the one table the listing and --colours share.
 function __cs_palette
     printf '%s\n' \
-        'working            32 working' \
-        'background         96 background' \
-        'idle               38;5;248 idle' \
-        'waiting_input      93 waiting' \
-        'waiting_permission 31 permission' \
-        'error              31 error'
+        'working            32' \
+        'background         96' \
+        'idle               38;5;248' \
+        'waiting_input      93' \
+        'waiting_permission 31' \
+        'error              31'
 end
 
 function __cs_colours
-    echo 'cs status column'
+    echo 'cs marks'
     __cs_palette | awk '
         BEGIN { esc = sprintf("%c", 27); off = esc "[0m" }
-        { printf "  %-19s %s%-12s%s SGR %s\n", $1, esc "[" $2 "m", $3, off, $2 }'
+        { printf "  %-19s %s▪%s  SGR %s\n", $1, esc "[" $2 "m", off, $2 }'
 end
 
 # Rows in, one coloured line each: window, then repo/worktree and branch as the
@@ -166,7 +166,7 @@ function __cs_format
     and set sess 1
 
     begin
-        __cs_palette | awk '{print "C\t" $1 "\t" $2 "\t" $3}'
+        __cs_palette | awk '{print "C\t" $1 "\t" $2}'
         tmux list-panes -a -F "W	#{pane_id}	#{@claude_cwd}	#{pane_title}" 2>/dev/null
         cat
     end | awk -F\t -v now=(date +%s) -v cols=$COLUMNS -v sess=$sess '
@@ -182,7 +182,7 @@ function __cs_format
             if (room < 20) room = 20
         }
 
-        $1 == "C" { c[$2] = esc "[" $3 "m"; label[$2] = $4; next }
+        $1 == "C" { c[$2] = esc "[" $3 "m"; next }
         $1 == "W" { live[$2] = $3; title[$2] = $4; next }
 
         {

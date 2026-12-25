@@ -400,8 +400,9 @@ function __cs_open
             set pane (tmux new-window -t "=$f[6]:" -P -F '#{pane_id}' -n $f[9] -c $f[2])
             set prev $f[7]
         else
-            set pane (tmux split-window -P -F '#{pane_id}' -t $pane -c $f[2])
-            tmux select-layout -t $pane tiled >/dev/null
+            # Side by side, in equal columns.
+            set pane (tmux split-window -h -P -F '#{pane_id}' -t $pane -c $f[2])
+            tmux select-layout -t $pane even-horizontal >/dev/null
         end
 
         set -q spare[1]

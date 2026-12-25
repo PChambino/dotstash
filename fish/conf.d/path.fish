@@ -18,7 +18,6 @@ if [ (which ry) = /opt/homebrew/bin/ry ]
 end
 
 fish_add_path -g /opt/homebrew/opt/openjdk/bin
-fish_add_path -g ~/.capsem/bin
 fish_add_path -g ~/.google-cloud-sdk/bin
 fish_add_path -g ~/.local/bin
 fish_add_path -g ~/go/bin

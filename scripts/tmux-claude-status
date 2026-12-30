@@ -9,7 +9,7 @@
 #
 # Run for its side effects from status-right's #(): it sets @claude_status per
 # window, @claude_marks per session, @claude_mark per pane and the @agents tabs,
-# which the status line reads back. Options set while a format is
+# which the status line reads back. --go moves a client to an agent, for M-N, M-P and M-a. Options set while a format is
 # expanding land one redraw late, hence the trailing refresh-client; that redraw
 # reuses the cached #() output, so it can't loop.
 
@@ -79,6 +79,21 @@ PALETTE
     exit 0
 fi
 
+# --go next|prev|urgent <pane> <client>: the Claude after or before that pane, in prefix a
+# order whether shown or not, or the one most in need, as the last run left them.
+if [ "${1:-}" = --go ]; then
+    case $2 in
+    urgent) target=$(tmux show -gv @agents_urgent 2>/dev/null) ;;
+    *) target=$(tmux show -gv @agents_panes 2>/dev/null | awk -v c="$3" -v d="$2" '{
+           for (i = 1; i <= NF; i++)
+               if ($i == c) { print $(d == "next" ? i % NF + 1 : (i + NF - 2) % NF + 1); exit }
+           print (d == "next" ? $1 : $NF)
+       }') ;;
+    esac
+    [ -n "$target" ] && tmux switch-client -c "$4" -t "$target"
+    exit 0
+fi
+
 # Beside this script, wherever it was linked to, rather than on tmux's PATH.
 rows=$("$(dirname "$0")/claude-sessions" --snapshot) || exit 0
 
@@ -89,10 +104,13 @@ changed=$(
         tmux list-windows -a -F "W$tab#{window_id}$tab#{@claude_status}"
         tmux list-sessions -F "T$tab#{session_id}$tab#{session_name}$tab#{@claude_marks}"
         tmux list-panes -a -F "Q$tab#{pane_id}$tab#{@claude_mark}"
-        printf 'A\t%s\n' "$(tmux show -gv @agents 2>/dev/null)"
+        for o in @agents @agents_panes @agents_urgent; do
+            printf 'A\t%s\t%s\n' $o "$(tmux show -gv $o 2>/dev/null)"
+        done
         [ -n "$rows" ] && printf '%s\n' "$rows" | awk '{print "S\t" $0}'
     } | awk -F"$tab" -v OFS="$tab" -v now="$(date +%s)" \
-        -v max="$(tmux show -gv @agents_max 2>/dev/null || echo 5)" '
+        -v max="$(tmux show -gv @agents_max 2>/dev/null || echo 5)" \
+        -v bar="$(tmux show -gv @agents_bar 2>/dev/null)" '
         BEGIN { mark = "▪" }
 
         $1 == "C" { colour[$2] = $3; next }
@@ -103,7 +121,7 @@ changed=$(
 
         $1 == "Q" { pane[$2]; pcurrent[$2] = $3; next }
 
-        $1 == "A" { acurrent = $2; next }
+        $1 == "A" { acurrent[$2] = $3; next }
 
         # S, then the columns: status is 5, updated is 6, tmux session is 7, window_id is 8,
         # window_index is 9, window_name is 10, pane_id is 11, shells is 13.
@@ -136,7 +154,8 @@ changed=$(
             }
 
             # Agents: the freshest few, ordered as prefix a lists them; idle and background ones only
-            # for 15 minutes. The current pane is highlighted where the status line is drawn.
+            # for 15 minutes, and all of them on a line of their own. The current pane is highlighted
+            # where the status line is drawn. Urgent is the freshest blocked one, else the freshest.
             for (i = 2; i <= n; i++)
                 for (j = i; j > 1 && aact[j] > aact[j - 1]; j--) {
                     t = astate[j]; astate[j] = astate[j - 1]; astate[j - 1] = t
@@ -145,8 +164,11 @@ changed=$(
                     t = amark[j]; amark[j] = amark[j - 1]; amark[j - 1] = t
                     t = aname[j]; aname[j] = aname[j - 1]; aname[j - 1] = t
                 }
-            text = ""; shown = 0; more = 0
+            if (bar == 2) max = n
+            text = ""; panes = ""; urgent = ""; shown = 0; more = 0
             for (i = 1; i <= n; i++) {
+                if (urgent == "" && astate[i] ~ /^(waiting|error)/) urgent = apane[i]
+                panes = panes (panes == "" ? "" : " ") apane[i]
                 secs = now - aact[i]
                 if ((astate[i] == "idle" || astate[i] == "background") && secs >= 900) continue
                 if (++shown > max) { more++; continue }
@@ -159,7 +181,10 @@ changed=$(
             # %% as the status line goes through strftime, where pane ids would be lost;
             # the current-pane test compares their numbers alone for the same reason.
             gsub(/%/, "%%", text)
-            if (text != acurrent) print "a", "-", text
+            if (urgent == "") urgent = apane[1]
+            if (text != acurrent["@agents"]) print "a", "@agents", text
+            if (panes != acurrent["@agents_panes"]) print "a", "@agents_panes", panes
+            if (urgent != acurrent["@agents_urgent"]) print "a", "@agents_urgent", urgent
         }
     '
 )
@@ -171,7 +196,7 @@ printf '%s\n' "$changed" | while IFS="$tab" read -r kind target text; do
     w) option=@claude_status flag=-w ;;
     s) option=@claude_marks flag= ;;
     p) option=@claude_mark flag=-p ;;
-    a) tmux set -g @agents "$text"; continue ;;
+    a) tmux set -g "$target" "$text"; continue ;;
     esac
     if [ -n "$text" ]; then
         tmux set $flag -t "$target" $option "$text"
